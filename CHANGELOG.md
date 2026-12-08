@@ -2,6 +2,13 @@
 
 Changes are recorded through release pull requests.
 
+## [0.7.1](https://github.com/xizidev/hexo-post-map/compare/v0.7.0...v0.7.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* keep usable article maps visible after SDK errors ([#36](https://github.com/xizidev/hexo-post-map/issues/36)) ([da8b4d3](https://github.com/xizidev/hexo-post-map/commit/da8b4d3c29204f948f8699993a941767ff12737b))
+
 ## [0.7.0](https://github.com/xizidev/hexo-post-map/compare/v0.6.1...v0.7.0) (2026-10-13)
 
 
