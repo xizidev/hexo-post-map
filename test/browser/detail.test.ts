@@ -400,6 +400,7 @@ describe('detail hydration', () => {
         model.onError?.();
       }
       expect(canvas.tabIndex).toBe(-1);
+      expect(canvas.hidden).toBe(true);
       expect(root.querySelector<HTMLElement>('[data-hpm-fallback]')!.hidden).toBe(false);
       expect(root.querySelector('a')!.href).toContain('uri.amap.com');
       expect(root.querySelector('[data-hpm-status]')!.textContent).toContain('暂时无法加载');

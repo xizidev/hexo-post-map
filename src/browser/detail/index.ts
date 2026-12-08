@@ -64,7 +64,10 @@ export function hydrateDetail(
     }
     failed = true;
     abort.abort();
-    if (canvas) canvas.tabIndex = -1;
+    if (canvas) {
+      canvas.tabIndex = -1;
+      canvas.hidden = true;
+    }
     root.dataset.hpmActive = 'false';
     showFallback(root, true);
     setStatus(root, '地图暂时无法加载，请使用下方地点链接。');
@@ -127,6 +130,7 @@ export function hydrateDetail(
     started = true;
     observer?.disconnect();
     setStatus(root, '');
+    canvas!.hidden = false;
     try {
       const providerPromise = load(config);
       const trackPromise = config.track

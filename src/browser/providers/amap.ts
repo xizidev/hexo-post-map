@@ -233,7 +233,6 @@ function mountDetail(
       clearTimeout(timeout);
       trackAbort?.abort();
       map.off('complete', ready);
-      map.off('error', fail);
       map.off('click', onMapClick);
       map.off('dragstart', closeActive);
       map.off('movestart', closeActive);
@@ -327,8 +326,9 @@ function mountDetail(
       mapReady = true;
       finishIfReady();
     }
+    // A generic SDK error can leave this map usable. Confirm initial readiness
+    // with complete and let the deadline handle maps that never become ready.
     map.on('complete', ready);
-    map.on('error', fail);
     map.on('click', onMapClick);
     map.on('dragstart', closeActive);
     map.on('movestart', closeActive);

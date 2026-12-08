@@ -24,6 +24,19 @@ import type { HexoRoute } from '../src/hexo/generator';
 
 const execFileAsync = promisify(execFile);
 
+async function prepareBuildFixture(fixture: string): Promise<string> {
+  const script = join(fixture, 'scripts/build.mjs');
+  await cp(resolve('src'), join(fixture, 'src'), { recursive: true });
+  await mkdir(dirname(script));
+  await cp(resolve('scripts/build.mjs'), script);
+  await symlink(
+    resolve('node_modules'),
+    join(fixture, 'node_modules'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  return script;
+}
+
 describe('package contract', () => {
   it('declares the supported runtime and publish files', async () => {
     const pkg = JSON.parse(await readFile('package.json', 'utf8'));
@@ -53,17 +66,9 @@ describe('registerPlugin', () => {
 describe('package build', () => {
   it('rejects forbidden runtime inputs when invoked outside the project directory', async () => {
     const fixture = await mkdtemp(join(tmpdir(), 'hpm-build-guard-'));
-    const script = join(fixture, 'scripts/build.mjs');
     const outsideCwd = dirname(fixture);
     try {
-      await cp(resolve('src'), join(fixture, 'src'), { recursive: true });
-      await mkdir(join(fixture, 'scripts'));
-      await cp(resolve('scripts/build.mjs'), script);
-      await symlink(
-        resolve('node_modules'),
-        join(fixture, 'node_modules'),
-        process.platform === 'win32' ? 'junction' : 'dir',
-      );
+      const script = await prepareBuildFixture(fixture);
 
       await execFileAsync(process.execPath, [script], { cwd: outsideCwd });
       expect((await stat(join(fixture, 'dist/assets/runtime.js'))).size).toBeGreaterThan(0);
@@ -90,34 +95,43 @@ describe('package build', () => {
   });
 
   it('produces the CommonJS entry and readable routes for every browser asset', async () => {
-    await execFileAsync(process.execPath, ['scripts/build.mjs']);
-
-    const entry = await readFile('dist/index.cjs', 'utf8');
-    expect(entry.length).toBeGreaterThan(0);
-    const files = await readdir('dist/assets');
-    expect(files.sort()).toEqual([
-      'overview-map.js',
-      'placeholder.svg',
-      'post-map.js',
-      'runtime.js',
-      'style.css',
-    ]);
-    expect((await stat('dist/assets/runtime.js')).size).toBeLessThanOrEqual(8192);
-    const warnings: string[] = [];
-    runInNewContext(await readFile('dist/assets/runtime.js', 'utf8'), {
-      document: { currentScript: { src: 'https://example.test/private?config=secret' } },
-      HTMLScriptElement: class {},
-      console: { warn: (message: string) => warnings.push(message) },
-    });
-    expect(warnings).toEqual(['HexoPostMap: runtime script element is unavailable.']);
-    for (const file of ['post-map.js', 'overview-map.js', 'runtime.js', 'style.css']) {
-      const content = await readFile(join('dist/assets', file), 'utf8');
-      expect(content.length).toBeGreaterThan(0);
-      expect(content).not.toContain('sourceMappingURL');
-    }
-    const temp = await mkdtemp(join(tmpdir(), 'hpm-browser-assets-'));
+    // Build in isolation: other Vitest workers read the repository's prebuilt dist.
+    const fixture = await mkdtemp(join(tmpdir(), 'hpm-package-build-'));
+    const temp = join(fixture, 'site');
+    const dist = join(fixture, 'dist');
     const hexo = new Hexo(temp, { silent: true });
+
     try {
+      const script = await prepareBuildFixture(fixture);
+      for (const file of ['package.json', 'README.md', 'README.zh-CN.md', 'LICENSE']) {
+        await cp(resolve(file), join(fixture, file));
+      }
+      await execFileAsync(process.execPath, [script], { cwd: fixture });
+
+      const entry = await readFile(join(dist, 'index.cjs'), 'utf8');
+      expect(entry.length).toBeGreaterThan(0);
+      const files = await readdir(join(dist, 'assets'));
+      expect(files.sort()).toEqual([
+        'overview-map.js',
+        'placeholder.svg',
+        'post-map.js',
+        'runtime.js',
+        'style.css',
+      ]);
+      expect((await stat(join(dist, 'assets/runtime.js'))).size).toBeLessThanOrEqual(8192);
+      const warnings: string[] = [];
+      runInNewContext(await readFile(join(dist, 'assets/runtime.js'), 'utf8'), {
+        document: { currentScript: { src: 'https://example.test/private?config=secret' } },
+        HTMLScriptElement: class {},
+        console: { warn: (message: string) => warnings.push(message) },
+      });
+      expect(warnings).toEqual(['HexoPostMap: runtime script element is unavailable.']);
+      for (const file of ['post-map.js', 'overview-map.js', 'runtime.js', 'style.css']) {
+        const content = await readFile(join(dist, 'assets', file), 'utf8');
+        expect(content.length).toBeGreaterThan(0);
+        expect(content).not.toContain('sourceMappingURL');
+      }
+      await mkdir(temp);
       await hexo.init();
       hexo.config.post_map = {
         enabled: true,
@@ -128,7 +142,7 @@ describe('package build', () => {
       Object.defineProperty(globalThis, 'hexo', { configurable: true, value: hexo });
       try {
         const require = createRequire(import.meta.url);
-        const entryPath = resolve('dist/index.cjs');
+        const entryPath = join(dist, 'index.cjs');
         delete require.cache[entryPath];
         require(entryPath);
       } finally {
@@ -192,7 +206,11 @@ describe('package build', () => {
       expect(rendered.content).not.toMatch(/private-track|PRIVATE_NAME|2026-01-01|_posts/);
       const packed = normalizeNpmPackJson(
         JSON.parse(
-          (await execFileAsync('npm', ['pack', '--json', '--dry-run', '--ignore-scripts'])).stdout,
+          (
+            await execFileAsync('npm', ['pack', '--json', '--dry-run', '--ignore-scripts'], {
+              cwd: fixture,
+            })
+          ).stdout,
         ),
       );
       expect(
@@ -201,8 +219,11 @@ describe('package build', () => {
           .filter((path) => /\.(?:gpx|geojson)$/u.test(path)),
       ).toEqual([]);
     } finally {
-      await hexo.exit();
-      await rm(temp, { recursive: true, force: true });
+      try {
+        await hexo.exit();
+      } finally {
+        await rm(fixture, { recursive: true, force: true });
+      }
     }
   });
 });
