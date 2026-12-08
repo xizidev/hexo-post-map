@@ -550,14 +550,26 @@ describe('AMap adapter', () => {
   it('removes tooltip listeners when initialization fails', async () => {
     const provider = await createAMapProvider(config);
     const container = document.createElement('div');
-    const pending = provider.mountDetail(container, model());
+    const pending = provider.mountDetail(
+      container,
+      model({
+        representative: 'a',
+        points: [
+          { id: 'a', name: 'A', longitude: 121, latitude: 31 },
+          { id: 'b', name: 'B', longitude: 122, latitude: 32 },
+        ],
+      }),
+    );
     const marker = instance.overlays[0] as FakeMarker;
     const pin = markerButton(marker);
     expect(pin.className).toBe('hpm-detail-marker');
     expect(pin.getAttribute('aria-expanded')).toBe('false');
     pin.click();
     expect(marker.isTop).toBe(true);
-    instance.emit('error');
+    instance.setFitView.mockImplementationOnce(() => {
+      throw new Error('Unable to fit map');
+    });
+    instance.emit('complete');
     await expect(pending).rejects.toThrow();
     pin.click();
     expect(pin.getAttribute('aria-expanded')).toBe('false');
@@ -831,26 +843,47 @@ describe('AMap adapter', () => {
     expect(instance.destroy).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects initialization errors and reports later runtime errors without retaining a live map', async () => {
-    const provider = await createAMapProvider(config);
-    const failed = provider.mountDetail(document.createElement('div'), model());
-    instance.emit('error');
-    await expect(failed).rejects.toThrow();
-    expect(instance.destroy).toHaveBeenCalledTimes(1);
-    const onError = vi.fn();
-    const pending = provider.mountDetail(document.createElement('div'), { ...model(), onError });
-    instance.emit('complete');
-    await pending;
-    instance.emit('error');
-    expect(onError).toHaveBeenCalledTimes(1);
-    expect(instance.destroy).toHaveBeenCalledTimes(1);
-  });
+  it.each(['before', 'after'])(
+    'keeps the detail map interactive when a generic SDK error occurs %s readiness',
+    async (phase) => {
+      vi.stubGlobal('IntersectionObserver', undefined);
+      document.body.innerHTML = renderDetailMap({
+        map: model().map,
+        config: resolveConfig(
+          { enabled: true, amap: { key: 'key', security: { security_js_code: 'test' } } },
+          {},
+        )!,
+      });
+      const root = document.querySelector<HTMLElement>('[data-hpm-detail]')!;
+      const canvas = root.querySelector<HTMLElement>('[data-hpm-canvas]')!;
+      const provider = await createAMapProvider(config);
+      const controller = hydrateDetail(root, async () => provider);
+      try {
+        await vi.waitFor(() => expect(instance.container).toBe(canvas));
+        if (phase === 'before') instance.emit('error');
+        instance.emit('complete');
+        await vi.waitFor(() => expect(root.dataset.hpmActive).toMatch(/^(true|false)$/u));
+        if (phase === 'after') instance.emit('error');
+        const pin = canvas.querySelector<HTMLButtonElement>('.hpm-detail-marker')!;
+        pin.click();
+        expect(root.dataset.hpmActive).toBe('true');
+        expect(root.querySelector('[data-hpm-status]')?.textContent).toBe('');
+        expect(root.querySelector<HTMLElement>('[data-hpm-fallback]')?.hidden).toBe(true);
+        expect(pin.getAttribute('aria-expanded')).toBe('true');
+      } finally {
+        controller.destroy();
+        document.body.innerHTML = '';
+      }
+    },
+  );
 
   it('times out initialization when the API never emits complete', async () => {
     vi.useFakeTimers();
     const provider = await createAMapProvider(config);
     const pending = provider.mountDetail(document.createElement('div'), model());
     const rejected = expect(pending).rejects.toThrow();
+    instance.emit('error');
+    expect(instance.destroy).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(20_000);
     await rejected;
     expect(instance.destroy).toHaveBeenCalledTimes(1);
