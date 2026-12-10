@@ -17,7 +17,7 @@ jobs:
     steps:
       # An App token lets the resulting PR/release events trigger CI and publish.
       # GITHUB_TOKEN-created events do not start those workflows.
-      - uses: actions/create-github-app-token@v2
+      - uses: actions/create-github-app-token@v3
         id: app-token
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
